@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "User": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "User",
+      "type": "object",
+      "description": "Represents a user of the MegaPacks Área de Membros application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the user entity."
+        },
+        "email": {
+          "type": "string",
+          "description": "The user's email address.",
+          "format": "email"
+        },
+        "registrationDate": {
+          "type": "string",
+          "description": "The date and time the user registered.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "registrationDate"
+      ]
+    },
+    "Module": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "Module",
+      "type": "object",
+      "description": "Represents a module within the MegaPacks Área de Membros application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the module entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "The name of the module."
+        },
+        "description": {
+          "type": "string",
+          "description": "A description of the module."
+        },
+        "icon": {
+          "type": "string",
+          "description": "URL for the icon of the module.",
+          "format": "uri"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "description",
+        "icon"
+      ]
+    },
+    "UserModuleAccess": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "title": "UserModuleAccess",
+      "type": "object",
+      "description": "Represents the access a user has to a specific module.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the user module access entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to User. (Relationship: User 1:N UserModuleAccess)"
+        },
+        "moduleId": {
+          "type": "string",
+          "description": "Reference to Module. (Relationship: Module 1:N UserModuleAccess)"
+        },
+        "accessDate": {
+          "type": "string",
+          "description": "The date and time the user accessed the module.",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "moduleId",
+        "accessDate"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "definition": {
+          "entityName": "User",
+          "schema": {
+            "$ref": "#/backend/entities/User"
+          },
+          "description": "Stores user profiles. Uses path-based ownership for security.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/modules/{moduleId}",
+        "definition": {
+          "entityName": "Module",
+          "schema": {
+            "$ref": "#/backend/entities/Module"
+          },
+          "description": "Stores information about available modules.",
+          "params": [
+            {
+              "name": "moduleId",
+              "description": "The unique identifier for the module."
+            }
+          ]
+        }
+      },
+      {
+        "path": "/users/{userId}/moduleAccess/{userModuleAccessId}",
+        "definition": {
+          "entityName": "UserModuleAccess",
+          "schema": {
+            "$ref": "#/backend/entities/UserModuleAccess"
+          },
+          "description": "Stores records of user access to modules. Uses path-based ownership based on userId and moduleAccessId.",
+          "params": [
+            {
+              "name": "userId",
+              "description": "The unique identifier for the user."
+            },
+            {
+              "name": "userModuleAccessId",
+              "description": "The unique identifier for the user module access record."
+            }
+          ]
+        }
+      }
+    ],
+    "reasoning": "The Firestore structure is designed to be secure, scalable, and easily debuggable, following the core design principles and strategy mandates. The structure focuses on authorization independence by avoiding hierarchical authorization dependencies, ensuring clear intent for debuggability, and adhering to the DBAC principle (roles stored in the database, no custom claims). It also supports secure `list` operations (QAPs) and maintains data integrity (ownership, timestamps).\n\n*   **Authorization Independence:** The structure avoids `get()` calls in security rules by denormalizing data where necessary. This is particularly important for UserModuleAccess, where access rights could be dependent on the User. Instead of using `get()` to check User details in the UserModuleAccess security rules, authorization is checked directly on the path.\n*   **Structural Segregation:** The structure segregates data based on access needs. User-specific data is stored under `/users/{userId}`, ensuring that all documents within this collection have similar security requirements.\n*   **Access Modeling:** Private user data adheres to path-based ownership (`/users/{userId}/...`). Collaborative data utilizes the implicit \"roles\" model (existence checks)."
+  }
+}

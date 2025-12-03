@@ -1,0 +1,157 @@
+/**
+ * # Firestore Security Rules: MegaPacks Área de Membros
+ *
+ * ## Core Philosophy
+ * This ruleset enforces a strict user-ownership model combined with a publicly readable data
+ * model for shared content. The security posture prioritizes user privacy and data integrity.
+ * All user-specific data is confined to that user's own data tree, and they are the only
+ * one who can read or modify it.
+ *
+ * ## Data Structure
+ * The data is organized into two main top-level collections:
+ * - `/users/{userId}`: Contains user profile documents and private subcollections. Each user's
+ *   document and all its sub-data are secured by their unique user ID.
+ * - `/modules/{moduleId}`: Contains information about course modules. This data is intended
+ *   for public consumption and is readable by anyone, including unauthenticated visitors.
+ *
+ * ## Key Security Decisions
+ * - **Strict User Scoping**: All data under `/users/{userId}` is accessible only to the
+ *   authenticated user whose UID matches the `userId` in the path. This prevents users
+ *   from accessing each other's private information, such as module access records.
+ * - **Public Read-Only Content**: The `/modules` collection is globally readable to allow the
+ *   application to display module information to all users. Writes to this collection are
+ *   currently disabled pending a schema update to include an ownership field.
+ * - **No User Listing**: Listing the top-level `/users` collection is implicitly disallowed
+ *   to protect user privacy and prevent enumeration attacks.
+ * - **Relational Integrity**: Rules enforce that any document created within a user's data
+ *   tree (e.g., `/users/{userId}/moduleAccess/...`) must contain a `userId` field that
+ *   matches the `userId` from the path, ensuring data consistency. This ownership link is
+ *   enforced as immutable on updates.
+ *
+ * ## Denormalization for Authorization
+ * The current structure is optimized for security rule performance. By nesting user-specific
+ * data like `moduleAccess` under the `/users/{userId}` path, we leverage path-based
+ * authorization. This avoids the need for slow and costly `get()` calls to other documents
+ * to verify ownership.
+ *
+ * ## Structural Segregation
+ * A clear separation is maintained between private, user-owned data (`/users/{userId}/...`) and
+ * public, shared data (`/modules`). This segregation simplifies rules and makes queries more
+ * secure and efficient, as client-side queries for public data will never risk leaking
+ * private information.
+ */
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper Functions
+    // ----------------
+
+    /**
+     * Checks if a user is authenticated.
+     */
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    /**
+     * Checks if the authenticated user's UID matches the provided userId.
+     * This is the primary function for validating ownership.
+     */
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    /**
+     * Checks if the authenticated user is the owner of an EXISTING document.
+     * Used for safe updates and deletes to prevent operating on non-existent data.
+     */
+    function isExistingOwner(userId) {
+      return isOwner(userId) && resource != null;
+    }
+
+    /**
+     * Validates that the user is creating their own user profile document and that
+     * the internal 'id' field matches their UID for relational integrity.
+     */
+    function isCreatingOwnProfile(userId) {
+      return isOwner(userId) && request.resource.data.id == userId;
+    }
+
+    /**
+     * Validates that an update to a user profile does not change the immutable 'id' field.
+     */
+    function isUpdatingOwnProfile() {
+      return request.resource.data.id == resource.data.id;
+    }
+
+    /**
+     * Validates a user is creating a document in their own subcollection and that
+     * the internal 'userId' field matches their UID for relational integrity.
+     */
+    function isCreatingOwnSubcollectionDoc(userId) {
+      return isOwner(userId) && request.resource.data.userId == userId;
+    }
+
+    /**
+     * Validates that an update to a subcollection document does not change the
+     * immutable 'userId' ownership field.
+     */
+    function isUpdatingOwnSubcollectionDoc() {
+      return request.resource.data.userId == resource.data.userId;
+    }
+
+
+    // Collection Rules
+    // ----------------
+
+    /**
+     * @description Controls access to user profile documents.
+     * @path /users/{userId}
+     * @allow A signed-in user (UID 'user123') can (create) their own profile at `/users/user123`.
+     * @deny A signed-in user (UID 'user123') cannot (get) another user's profile at `/users/user456`.
+     * @principle Restricts access to a user's own data tree and ensures a user can create their own profile.
+     */
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isCreatingOwnProfile(userId);
+      allow update: if isExistingOwner(userId) && isUpdatingOwnProfile();
+      allow delete: if isExistingOwner(userId);
+
+      /**
+       * @description Controls access to a user's module access records.
+       * @path /users/{userId}/moduleAccess/{userModuleAccessId}
+       * @allow A user (UID 'user123') can (list) all their documents at `/users/user123/moduleAccess`.
+       * @deny An anonymous user cannot (create) an access record at `/users/user123/moduleAccess/abc`.
+       * @principle Enforces document ownership for all operations within a user-specific subcollection.
+       */
+      match /moduleAccess/{userModuleAccessId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isCreatingOwnSubcollectionDoc(userId);
+        allow update: if isExistingOwner(userId) && isUpdatingOwnSubcollectionDoc();
+        allow delete: if isExistingOwner(userId);
+      }
+    }
+
+    /**
+     * @description Controls access to the public collection of modules.
+     * @path /modules/{moduleId}
+     * @allow Any user, including unauthenticated ones, can (get) or (list) all modules.
+     * @deny Any user, including authenticated ones, cannot (create) a new module.
+     * @principle Allows public read access for shared content while securing write operations.
+     */
+    match /modules/{moduleId} {
+      allow get: if true;
+      allow list: if true;
+
+      // CRITICAL: Cannot implement secure owner-only writes. The 'Module' entity
+      // is missing an 'ownerId' or 'creatorId' field in its schema. Writes are
+      // disabled until the data model is updated to include an ownership link.
+      allow create: if false; // TODO: Add owner validation once the schema is updated with an ownership field.
+      allow update: if false; // TODO: Add owner validation once the schema is updated with an ownership field.
+      allow delete: if false; // TODO: Add owner validation once the schema is updated with an ownership field.
+    }
+  }
+}
